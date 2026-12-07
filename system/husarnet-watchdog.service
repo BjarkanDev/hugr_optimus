@@ -1,0 +1,7 @@
+[Unit]
+Description=Restart Husarnet if the other machine stops answering
+After=husarnet.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/husarnet-watchdog

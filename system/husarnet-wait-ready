@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs before husarnet starts: waits up to 180 s for DNS and a valid clock.
+# The Jetsons boot with the clock at 1970 and the 5G modem needs time to connect.
+
+limit=180
+start=$(cut -d. -f1 /proc/uptime)
+while [ $(( $(cut -d. -f1 /proc/uptime) - start )) -lt $limit ]; do
+    if getent hosts app.husarnet.com >/dev/null 2>&1 && [ "$(date +%Y)" -ge 2025 ]; then
+        logger -t husarnet-wait-ready "network and clock ready after $(( $(cut -d. -f1 /proc/uptime) - start )) s"
+        exit 0
+    fi
+    sleep 2
+done
+logger -t husarnet-wait-ready "not ready after $limit s, starting husarnet anyway"
+exit 0

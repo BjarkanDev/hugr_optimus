@@ -1,6 +1,7 @@
 import rclpy
 import serial
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Joy
 
 
@@ -46,7 +47,7 @@ class ThrustAllocation(Node):
     def __init__(self):
         super().__init__('thrust_allocation')
         self.subscription = self.create_subscription(
-            Joy, 'joy', self.controller_allocation, 10)
+            Joy, 'joy', self.controller_allocation, qos_profile_sensor_data)
 
         # Thruster commands, normalized [-1, 1]
         self.t1 = 0.0   # bb

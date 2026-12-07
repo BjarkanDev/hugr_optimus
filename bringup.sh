@@ -5,6 +5,14 @@
 cd "$(dirname "$0")" || exit 1
 set -o pipefail
 
+# Spinner goes straight to the terminal; everything else is also saved to a log file
+{ exec 3>/dev/tty; } 2>/dev/null && TTY=1
+LOG_DIR=${LOG_DIR:-$HOME/bringup_logs}
+mkdir -p "$LOG_DIR"
+LOG="$LOG_DIR/$(date +%F_%H-%M-%S).log"
+exec > >(tee -a "$LOG") 2>&1
+echo "bringup.sh on $(hostname), $(date)"
+
 FOC=${FOC:-foc}
 PRIMUS=${PRIMUS:-primus}
 MIN_MBIT=${MIN_MBIT:-5}
@@ -50,12 +58,12 @@ spin() {
     out=$(mktemp)
     "$@" >"$out" 2>&1 &
     local pid=$!
-    if [ -t 1 ]; then
+    if [ -n "$TTY" ]; then
         while kill -0 "$pid" 2>/dev/null; do
-            printf "\r  %s  %s " "${SPINNER:i++%${#SPINNER}:1}" "$label"
+            printf "\r  %s  %s " "${SPINNER:i++%${#SPINNER}:1}" "$label" >&3
             sleep 0.1
         done
-        printf "\r\033[K"
+        printf "\r\033[K" >&3
     fi
     wait "$pid"; rc=$?
     SPIN_OUT=$(cat "$out"); rm -f "$out"
@@ -67,13 +75,27 @@ warn() { echo "  WARN  $*"; WARNINGS="$WARNINGS\n  - $*"; }
 red()  {
     echo "  FAIL  $1"
     [ -n "$2" ] && echo "        Fix: $2"
+    spin "Saving diagnostics to the log" diag
     echo
     echo -e "\e[41;97m  RED FLAG: do not start testing  \e[0m"
+    echo "Log: $LOG"
     exit 1
+}
+
+# Husarnet state and logs from both machines, written only to the log file
+diag() {
+    {
+        echo
+        echo "===== diagnostics $(date)"
+        for h in "$FOC" "$PRIMUS"; do
+            echo "----- $h"
+            on "$h" 'date; uptime; ip -4 -o addr | grep -v " lo "; husarnet status; journalctl -u husarnet -u husarnet-watchdog -b --no-pager -n 80 -o short-iso' 2>&1
+        done
+    } >> "$LOG" 2>&1
 }
 ask()  { local a; read -r -p "  $1 [y/N] " a; [[ $a =~ ^[yY]$ ]]; }
 
-joined()     { on "$1" 'husarnet status | grep "Is joined" | grep -q yes'; }
+ready()      { on "$1" 'husarnet status | grep "ready to handle data" | grep -q yes'; }
 reachable()  { on "$1" true; }
 p2p()        { on "$FOC" "husarnet status | grep -A1 ' $PRIMUS\$' | grep -q 'peer to peer'"; }
 router_ok()  { on "$1" '[ "$(docker ps --format "{{.Image}}" | grep -c ros2router)" -eq 1 ] && docker exec ros2router grep -q rt/joy /var/tmp/DDS_ROUTER_CONFIGURATION.yaml'; }
@@ -87,19 +109,19 @@ start_joy()  { on "$FOC" "tmux kill-session -t foc 2>/dev/null; $TELEOP" && wait
 
 fix_husarnet() {
     local h=$1
-    if ask "Husarnet on $h is not joined. Restart it now (needs sudo password)?"; then
+    if ask "Husarnet on $h is not ready. Restart it now (needs sudo password)?"; then
         on_tty "$h" "sudo systemctl restart husarnet"
-        spin "Waiting for $h to join Husarnet" wait_for 90 joined "$h" && return 0
+        spin "Waiting for Husarnet on $h" wait_for 90 ready "$h" && return 0
     fi
     return 1
 }
 
 echo "1. Husarnet"
-spin "Waiting for $FOC to join Husarnet" wait_for 60 joined "$FOC" || fix_husarnet "$FOC" || red "$FOC is not joined to Husarnet" "sudo systemctl restart husarnet, or sudo husarnet join <code> $FOC"
-ok "$FOC is joined"
+spin "Waiting for Husarnet on $FOC (up to 4 min after boot)" wait_for 240 ready "$FOC" || fix_husarnet "$FOC" || red "Husarnet on $FOC is not ready" "sudo systemctl restart husarnet"
+ok "Husarnet on $FOC is ready"
 spin "Connecting to $PRIMUS" wait_for 120 reachable "$PRIMUS" || red "cannot reach $PRIMUS over SSH" "check that primus is powered; on primus (USB: ssh primus@192.168.55.1): sudo systemctl restart husarnet"
-spin "Waiting for $PRIMUS to join Husarnet" wait_for 60 joined "$PRIMUS" || fix_husarnet "$PRIMUS" || red "$PRIMUS is not joined to Husarnet" "on primus: sudo systemctl restart husarnet, or sudo husarnet join <code> primus"
-ok "$PRIMUS is joined"
+spin "Waiting for Husarnet on $PRIMUS (up to 4 min after boot)" wait_for 240 ready "$PRIMUS" || fix_husarnet "$PRIMUS" || red "Husarnet on $PRIMUS is not ready" "on primus: sudo systemctl restart husarnet"
+ok "Husarnet on $PRIMUS is ready"
 if spin "Waiting for a direct (peer to peer) link" wait_for 60 p2p; then
     ok "$FOC <-> $PRIMUS is peer to peer"
 else
@@ -173,3 +195,5 @@ echo "  Calibration:  /oak/rgb/preview/camera_info"
 echo "  Annotations:  /oak/rgb/preview/image_annotations"
 echo "  Depth:        /oak/stereo/preview/compressed"
 echo "Stop everything with ./stop.sh"
+diag
+echo "Log: $LOG"

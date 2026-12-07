@@ -29,7 +29,7 @@ measure() {
     out=$(mktemp)
     run "$dst" "timeout $((DURATION + 15)) nc -6 -l -d $PORT | wc -c" >"$out" &
     local rx=$!
-    sleep 2
+    sleep 5
     run "$src" "timeout $DURATION sh -c 'cat /dev/zero | nc -6 $dst $PORT'" >/dev/null 2>&1
     wait $rx
     awk -v b="$(cat "$out")" -v d="$DURATION" 'BEGIN { printf "%.1f Mbit/s (%.1f MB)", b * 8 / d / 1e6, b / 1e6 }'

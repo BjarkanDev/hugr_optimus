@@ -1,0 +1,36 @@
+#!/bin/sh
+# Restarts husarnet when the other machine has not answered over Husarnet for 2 checks in a row.
+# Run every minute by husarnet-watchdog.timer. Peer: foc <-> primus, or PEER= in /etc/husarnet-watchdog.env.
+# "Is joined? no" in husarnet status does not block traffic, so it is not used here.
+
+[ -r /etc/husarnet-watchdog.env ] && . /etc/husarnet-watchdog.env
+case "$(hostname)" in
+    foc) PEER=${PEER:-primus} ;;
+    primus) PEER=${PEER:-foc} ;;
+esac
+[ -n "$PEER" ] || exit 0
+
+STATE=/run/husarnet-watchdog
+mkdir -p "$STATE"
+
+if ping -6 -c 3 -W 3 -q "$PEER" >/dev/null 2>&1; then
+    echo 0 > "$STATE/fails"
+    exit 0
+fi
+
+fails=$(( $(cat "$STATE/fails" 2>/dev/null || echo 0) + 1 ))
+echo "$fails" > "$STATE/fails"
+[ "$fails" -lt 2 ] && exit 0
+
+# A restart only helps once DNS and the clock work
+getent hosts app.husarnet.com >/dev/null 2>&1 || exit 0
+[ "$(date +%Y)" -ge 2025 ] || exit 0
+
+# At most one restart every 5 minutes
+now=$(cut -d. -f1 /proc/uptime)
+last=$(cat "$STATE/last" 2>/dev/null || echo -1000)
+[ $((now - last)) -lt 300 ] && exit 0
+echo "$now" > "$STATE/last"
+
+logger -t husarnet-watchdog "$PEER not reachable for $fails checks, restarting husarnet"
+systemctl restart husarnet
