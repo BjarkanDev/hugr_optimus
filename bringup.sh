@@ -16,7 +16,6 @@ echo "bringup.sh on $(hostname), $(date)"
 FOC=${FOC:-foc}
 PRIMUS=${PRIMUS:-primus}
 MIN_MBIT=${MIN_MBIT:-5}
-NODES="oak_container yolo_detector overlay_creator image_preview thrust_allocation foxglove_bridge"
 ROS='source /opt/ros/jazzy/setup.bash;'
 TELEOP="tmux new -d -s foc \"bash -c 'source /opt/ros/jazzy/setup.bash && ros2 launch teleop_twist_joy teleop-launch.py joy_config:=xbox'\""
 PRIMUS_START="tmux kill-session -t optimus 2>/dev/null; tmux new -d -s optimus 'cd ~/Code && ./start.sh'"
@@ -99,8 +98,10 @@ ready()      { on "$1" 'husarnet status | grep "ready to handle data" | grep -q 
 reachable()  { on "$1" true; }
 p2p()        { on "$FOC" "husarnet status | grep -A1 ' $PRIMUS\$' | grep -q 'peer to peer'"; }
 router_ok()  { on "$1" '[ "$(docker ps --format "{{.Image}}" | grep -c ros2router)" -eq 1 ] && docker exec ros2router grep -q rt/joy /var/tmp/DDS_ROUTER_CONFIGURATION.yaml'; }
-running()    { on "$PRIMUS" "for p in $NODES; do pgrep -f \"[\${p:0:1}]\${p:1}\" >/dev/null || exit 1; done"; }
-any_running(){ on "$PRIMUS" "for p in $NODES; do pgrep -f \"[\${p:0:1}]\${p:1}\" >/dev/null && exit 0; done; exit 1"; }
+# Patterns are written with brackets so pgrep does not match this command line itself
+PATTERNS='"[o]ak_container" "[y]olo_detector" "[o]verlay_creator" "[i]mage_preview" "[t]hrust_allocation" "[f]oxglove_bridge"'
+running()    { on "$PRIMUS" "for p in $PATTERNS; do pgrep -f \"\$p\" >/dev/null || exit 1; done"; }
+any_running(){ on "$PRIMUS" "for p in $PATTERNS; do pgrep -f \"\$p\" >/dev/null && exit 0; done; exit 1"; }
 joy_ok()     { on "$FOC" "$ROS timeout 10 ros2 topic echo --once /joy sensor_msgs/msg/Joy --field header"; }
 joystick()   { on "$FOC" 'ev=$(ls /sys/class/input/js0/device/ 2>/dev/null | grep -m1 "^event") && [ -r /dev/input/$ev ]'; }
 router_up()  { on "$1" "$ROUTER_UP" && wait_for 60 router_ok "$1"; }
